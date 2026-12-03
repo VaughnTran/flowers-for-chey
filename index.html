@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flowers for Chey</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@600;700&family=IBM+Plex+Mono:wght@500;700&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: tender, quiet, a little nerdy - a love note made of code.
+   IDEA: a florist's hand-tied bouquet, rebuilt out of angel numbers, picked fresh every week.
+   PICTURE: one slowly spinning, lit 3D bouquet tied with a satin ribbon that reads For Chey.
+   COLOUR and TYPE: night sky #0b0a14 in both themes, flower colours lead; Dancing Script + Nunito, Plex Mono for the petals.
+   LAYOUT: small header with week picker, bouquet fills the screen, typed note under it. */
+:root{color-scheme:dark;--bg:#0b0a14;--ink:#f3eaf2;--soft:#b9a9c4;--rose:#ff8fc0;--line:#2a2440}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:radial-gradient(120% 80% at 50% 45%,#1a1430 0%,var(--bg) 60%);background-color:var(--bg);color:var(--ink);font:16px/1.55 Nunito,system-ui,sans-serif;overflow-x:clip;display:flex;flex-direction:column;min-height:100dvh}
+button,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--rose);outline-offset:3px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 20px;padding:18px max(4vw,16px) 0}
+h1{margin:0;font:700 clamp(34px,6vw,48px)/1.05 "Dancing Script",cursive;color:#fff}
+.wk{display:flex;align-items:center;gap:8px}
+.wk button{width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:#15112a;cursor:pointer;font-size:20px;line-height:1}
+.wk button:hover{border-color:var(--rose)}
+.wk select{height:44px;border-radius:22px;border:1px solid var(--line);background:#15112a;padding:0 16px;font-size:16px;font-weight:600;cursor:pointer;max-width:62vw}
+</style>
+<header>
+  <h1>Flowers for Chey</h1>
+  <div class="wk">
+    <button id="prev" aria-label="Previous week">‹</button>
+    <select id="week" aria-label="Choose a week"></select>
+    <button id="next" aria-label="Next week">›</button>
+  </div>
+</header>
+
+<style>
+.stage{position:relative;flex:1;min-height:440px;touch-action:pan-y;cursor:grab}
+.stage:active{cursor:grabbing}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.note{min-height:3.2em;text-align:center;padding:0 max(5vw,16px) 22px;margin:0;font:600 clamp(17px,2.4vw,21px)/1.45 Nunito,sans-serif;color:var(--ink);text-wrap:balance}
+.note .c{display:inline-block;width:.5ch;height:1em;background:var(--rose);vertical-align:-.12em;margin-left:2px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.hint{text-align:center;color:var(--soft);font-size:13px;margin:0 16px 18px}
+.hint b{color:var(--rose);font-weight:800}
+@media(max-width:600px){.stage{min-height:64vh}header{justify-content:center;text-align:center}}
+</style>
+<div class="stage" id="stage"><canvas id="cv" aria-label="A spinning bouquet of flowers made of angel numbers, tied with a satin ribbon that says For Chey"></canvas></div>
+<p class="note" id="note" aria-live="polite"></p>
+<p class="hint"><span id="angel"></span> · drag to spin it · pick another week for a new bouquet</p>
+
+<script>
+{
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const stage = document.getElementById('stage');
+const sel = document.getElementById('week'), note = document.getElementById('note'), angelEl = document.getElementById('angel');
+let W = 0, H = 0, DPR = 1;
+const resize = () => { DPR = Math.min(2, window.devicePixelRatio || 1); W = stage.clientWidth; H = stage.clientHeight; cv.width = W * DPR; cv.height = H * DPR; };
+const ro = new ResizeObserver(resize); ro.observe(stage); resize();
+
+/* ---------- little maths kit ---------- */
+const rng = s => () => { s |= 0; s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const mix = (a, b, t) => { t = Math.max(0, Math.min(1, t)); return [0, 1, 2].map(i => a[i] + (b[i] - a[i]) * t); };
+const norm = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+const comb = (...t) => { const r = [0, 0, 0]; for (let i = 0; i < t.length; i += 2) { const v = t[i], s = t[i + 1]; r[0] += v[0] * s; r[1] += v[1] * s; r[2] += v[2] * s; } return r; };
+const basis = n => { const u = norm(cross(n, Math.abs(n[1]) > .95 ? [1, 0, 0] : [0, 1, 0])); return [u, cross(n, u)]; };
+const ST = Math.min(innerWidth, innerHeight) < 600 ? .036 : .03;
+
+/* ---------- colours, from the reference bouquets ---------- */
+// [petal base, petal tip, centre]
+const C = {
+  peach: [[238,138,88],[255,214,172],[200,170,80]],
+  apricot: [[245,165,95],[255,226,190],[190,150,70]],
+  blush: [[228,140,155],[255,222,224],[220,200,120]],
+  cream: [[228,212,178],[255,250,236],[160,185,90]],
+  white: [[222,222,232],[255,255,255],[245,195,40]],
+  coral: [[236,92,72],[255,168,140],[45,30,30]],
+  lilac: [[148,108,198],[218,198,246],[240,220,120]],
+  lavender: [[120,100,200],[178,160,240],[0,0,0]],
+  pink: [[218,78,150],[255,182,216],[250,220,90]],
+  hotpink: [[205,50,120],[250,140,190],[250,220,90]],
+  sun: [[236,150,20],[255,206,60],[150,80,20]],
+  dusty: [[168,104,106],[222,178,168],[150,120,80]],
+  mauve: [[146,96,128],[208,168,188],[120,90,70]],
+  tan: [[168,128,88],[226,200,160],[120,90,60]],
+  burgundy: [[120,22,48],[200,70,100],[60,20,20]],
+  sky: [[110,150,225],[190,215,255],[245,230,140]],
+  plum: [[118,44,112],[206,150,240],[60,30,60]],
+  iris: [[92,62,168],[176,186,252],[60,30,60]]
+};
+const GREEN = [[44,110,62],[118,180,110]], SAGE = [[96,128,110],[160,190,170]], DRY = [[150,130,90],[214,196,150]];
+
+const THEMES = {
+  garden: { focal: ['rose', 'rose', 'ranunculus', 'peony'], mid: ['ranunculus', 'rose', 'poppy', 'tulip'], accent: ['veronica', 'berries', 'veronica', 'berries'], green: ['eucalyptus', 'eucalyptus', 'leafy'], filler: ['babysbreath', 'berries'], cols: ['peach', 'apricot', 'blush', 'cream', 'peach', 'white'], ribbons: [[214,170,150], [150,170,150], [240,200,190]] },
+  wild: { focal: ['poppy', 'peony', 'rose'], mid: ['daisy', 'cosmos', 'daisy', 'poppy', 'cosmos'], accent: ['billy', 'lavender', 'daisy', 'veronica', 'billy'], green: ['leafy', 'grass'], filler: ['babysbreath', 'lavender'], cols: ['coral', 'pink', 'white', 'lilac', 'blush', 'sun', 'hotpink'], ribbons: [[235,225,205], [190,150,210], [240,160,170]] },
+  dried: { focal: ['rose', 'strawflower', 'rose'], mid: ['strawflower', 'rose', 'daisy', 'strawflower'], accent: ['bunny', 'wheat', 'lavender', 'billy', 'bunny'], green: ['grass', 'eucalyptus'], filler: ['babysbreath', 'wheat'], cols: ['dusty', 'cream', 'mauve', 'tan', 'blush', 'white'], ribbons: [[200,175,150], [170,120,120], [235,220,200]] },
+  jewel: { focal: ['peony', 'rose', 'ranunculus', 'tulip'], mid: ['tulip', 'ranunculus', 'cosmos', 'poppy', 'daisy'], accent: ['veronica', 'lavender', 'billy', 'berries'], green: ['leafy', 'eucalyptus'], filler: ['babysbreath', 'lavender'], cols: ['burgundy', 'hotpink', 'lilac', 'sky', 'pink', 'plum', 'sun'], ribbons: [[180,40,80], [120,90,190], [60,100,160]] }
+};
+const NOTES = [
+  'every flower here is a moment I thought of you',
+  'you make ordinary weeks feel like spring',
+  'a new bouquet, because every week with you deserves one',
+  'if I could, I would pick you flowers every single day',
+  'these never wilt, and neither does how I feel about you',
+  'picked fresh this week, just for you',
+  'you are the best part of every week',
+  'thinking of you, as usual',
+  'grown entirely out of missing you',
+  'one more week of being lucky to know you',
+  'no reason. just flowers. just for you.'
+];
+
+/* ---------- one petal: a cupped, curling surface ---------- */
+function petal(B, c, n, u, v, th, phi, L, Wd, shape, cup, curl, ca, cb, t0) {
+  const out = comb(u, Math.cos(th), v, Math.sin(th)), tan = comb(u, -Math.sin(th), v, Math.cos(th));
+  let p = c.slice();
+  const PS = ST * 1.7, ns = Math.max(3, Math.ceil(L / PS)), oldSz = B.sz; B.sz = PS;
+  for (let i = 0; i <= ns; i++) {
+    const s = i / ns, ph = phi - curl * s;
+    const ax = comb(out, Math.cos(ph), n, Math.sin(ph)), pin = comb(out, -Math.sin(ph), n, Math.cos(ph));
+    if (i) p = comb(p, 1, ax, L / ns);
+    const w = Wd * shape(s), m = Math.max(1, Math.ceil(2 * w / PS));
+    for (let j = 0; j <= m; j++) {
+      const q = m === 1 ? 0 : -1 + 2 * j / m;
+      const edge = Math.abs(q) > .72 || s > .92 ? .68 : 1, cc = mix(ca, cb, s * .85 + Math.abs(q) * .15);
+      B.add(comb(p, 1, tan, q * w, pin, cup * w * q * q), pin, B.chr(), [cc[0] * edge, cc[1] * edge, cc[2] * edge], t0 + s * .5);
+    }
+  }
+  B.sz = oldSz;
+}
+const round = s => Math.pow(Math.sin(Math.PI * (.1 + .85 * s)), .6);
+const pointy = s => Math.pow(Math.sin(Math.PI * (.04 + .94 * s)), .7);
+const notched = s => Math.pow(Math.sin(Math.PI * (.06 + .9 * s)), .5) * (s > .85 ? .8 : 1);
+
+/* ---------- flowers ---------- */
+function bloom(kind, B, c, n, r, pal, t0, R) {
+  B.sz = 0;
+  const [u, v] = basis(n), rot = R() * 6.28, D = Math.PI / 180;
+  const ring = (count, phiDeg, L, Wf, shape, cup, curl, ca, cb, t, off = 0) => {
+    for (let k = 0; k < count; k++) petal(B, c, n, u, v, rot + off + k / count * 6.28 + (R() - .5) * .2, phiDeg * D, L * (.9 + R() * .2), L * Wf, shape, cup, curl, ca, cb, t);
+  };
+  const disc = (rad, col, ch, h = .3) => { // domed flower centre
+    B.sz = ST * 1.2;
+    for (let a = -rad; a <= rad; a += ST * 1.2) for (let b = -rad; b <= rad; b += ST * 1.2) {
+      const d = Math.hypot(a, b); if (d > rad) continue;
+      B.add(comb(c, 1, u, a, v, b, n, h * Math.sqrt(rad * rad - d * d) + .01), n, ch || 'o', mix(col, [255, 255, 220], .15 * (1 - d / rad)), t0 + .1);
+    }
+    B.sz = 0;
+  };
+  const dark = col => mix(col, [20, 10, 20], .35);
+  if (kind === 'rose') {
+    ring(3, 82, r * .42, .7, round, .55, .1, dark(pal[0]), pal[0], t0);
+    ring(5, 66, r * .62, .66, round, .5, .3, pal[0], pal[1], t0 + .1, .6);
+    ring(6, 30, r, .6, round, .4, .75, mix(pal[0], pal[1], .3), pal[1], t0 + .3, .3);
+  } else if (kind === 'ranunculus' || kind === 'peony') {
+    const layers = kind === 'peony' ? 4 : 5;
+    for (let k = 0; k < layers; k++) { const f = k / (layers - 1); ring(kind === 'peony' ? 7 : 6 + k, 84 - 66 * f, r * (.32 + .68 * f), kind === 'peony' ? .75 : .62, round, kind === 'peony' ? .6 : .35, .2 + .4 * f, mix(dark(pal[0]), pal[0], f), mix(pal[0], pal[1], .4 + .6 * f), t0 + f * .3, k * .7); }
+    if (kind === 'ranunculus') disc(r * .12, [110, 160, 70]);
+  } else if (kind === 'tulip') {
+    ring(3, 80, r * 1.1, .62, s => Math.pow(Math.sin(Math.PI * (.12 + .8 * s)), .5), .65, -.3, dark(pal[0]), pal[1], t0);
+    ring(3, 76, r * 1.05, .62, s => Math.pow(Math.sin(Math.PI * (.12 + .8 * s)), .5), .65, -.2, pal[0], pal[1], t0 + .1, Math.PI / 3);
+  } else if (kind === 'poppy') {
+    ring(4, 30, r, .95, round, .4, .35, pal[0], pal[1], t0);
+    ring(4, 44, r * .85, .9, round, .45, .3, pal[0], pal[1], t0 + .1, Math.PI / 4);
+    disc(r * .18, pal[2], '@', .6);
+    for (let k = 0; k < 14; k++) { const a = k / 14 * 6.28; for (let s = 1; s <= 3; s++) B.add(comb(c, 1, u, Math.cos(a) * r * (.18 + s * .04), v, Math.sin(a) * r * (.18 + s * .04), n, .04 * r * s), n, s === 3 ? '*' : '.', s === 3 ? [250, 210, 90] : [60, 40, 40], t0 + .3); }
+  } else if (kind === 'daisy' || kind === 'cosmos' || kind === 'strawflower') {
+    if (kind === 'strawflower') { for (let k = 0; k < 3; k++) ring(13, 55 - k * 16, r * (.5 + k * .25), .32, pointy, .25, .2, pal[0], pal[1], t0 + k * .1, k * .3); disc(r * .2, [210, 170, 60], 'o', .4); }
+    else {
+      const cnt = kind === 'cosmos' ? 8 : 16 + Math.floor(R() * 6);
+      ring(cnt, 10, r, kind === 'cosmos' ? .42 : .17, kind === 'cosmos' ? notched : pointy, .15, kind === 'cosmos' ? .1 : .25, kind === 'daisy' ? [235, 235, 240] : pal[0], kind === 'daisy' ? [255, 255, 255] : pal[1], t0);
+      disc(r * (kind === 'daisy' ? .26 : .18), kind === 'daisy' ? [240, 180, 30] : [245, 205, 60], 'o', .5);
+    }
+  } else if (kind === 'billy') {
+    B.sz = ST; const rr = r * .32, m = Math.round(4 * Math.PI * rr * rr / (ST * ST));
+    for (let j = 0; j < m; j++) { const y = 1 - 2 * (j + .5) / m, rad = Math.sqrt(1 - y * y), a = j * 2.39996; const nn = [rad * Math.cos(a), rad * Math.sin(a), y]; B.add(comb(c, 1, u, rr * nn[0], v, rr * nn[1], n, rr * nn[2]), comb(u, nn[0], v, nn[1], n, nn[2]), 'o', mix([230, 150, 10], [255, 200, 40], (y + 1) / 2), t0); }
+  }
+}
+
+/* ---------- whimsical extras: spikes, sprays, greenery ---------- */
+function stemLine(B, a, b, col, t0, ch = '|', wobble = 0, R = Math.random) {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), steps = Math.ceil(len / (ST * 1.3)), side = norm(cross(comb(b, 1, a, -1), [0, 0, 1]));
+  const ph = R() * 6;
+  const n0 = steps > 12 ? Math.ceil(steps / 3) : steps;
+  for (let s = 0; s <= n0; s++) { const k = s / n0, w = Math.sin(k * Math.PI) * wobble * Math.sin(ph + k * 3); B.seg(comb(a, 1 - k, b, k, side, w), mix(col[0], col[1], k), t0 + k * .4, k, s < n0, ch === '.' ? .5 : 1); }
+}
+function extra(kind, B, c, n, r, pal, t0, R) {
+  const [u, v] = basis(n);
+  B.sz = (kind === 'babysbreath' || kind === 'bunny' || kind === 'wheat') ? 0 : ST * .9;
+  if (kind === 'veronica' || kind === 'lavender') {
+    const L = (kind === 'veronica' ? 1.9 : 1.7) * r, bend = norm(comb(u, R() - .5, v, R() - .5)), thick = kind === 'veronica' ? .09 : .06;
+    const col = kind === 'veronica' ? (R() < .5 ? [[220, 230, 215], [250, 252, 245]] : [pal[0], pal[1]]) : [[112, 92, 190], [175, 155, 235]];
+    for (let t = 0; t <= 1; t += ST / L) {
+      const ax = comb(c, 1, n, t * L, bend, t * t * L * .45), rho = thick * r * (1 - .7 * t) + .012, m = Math.max(3, Math.round(2 * Math.PI * rho / ST));
+      for (let j = 0; j < m; j++) { const a = j / m * 6.28 + t * 11; if (kind === 'lavender' && (j + Math.round(t * 30)) % 3 === 0) continue; const nn = comb(u, Math.cos(a), v, Math.sin(a)); B.add(comb(ax, 1, nn, rho), nn, 'o', mix(col[0], col[1], t), t0 + t * .6, 1); }
+    }
+  } else if (kind === 'berries') {
+    const col = R() < .5 ? [[230, 130, 80], [255, 190, 140]] : [[200, 70, 70], [240, 130, 120]];
+    for (let b = 0; b < 7; b++) {
+      const bc = comb(c, 1, u, (R() - .5) * r * .9, v, (R() - .5) * r * .9, n, R() * r * .4), rr = .028 + R() * .01;
+      stemLine(B, c, bc, GREEN, t0, '.', 0, R);
+      for (let j = 0; j < 14; j++) { const y = 1 - 2 * (j + .5) / 14, rad = Math.sqrt(1 - y * y), a = j * 2.39996, nn = [rad * Math.cos(a), y, rad * Math.sin(a)]; B.add(comb(bc, 1, nn, rr), nn, 'o', mix(col[0], col[1], (y + 1) / 2), t0 + .3, 1); }
+    }
+  } else if (kind === 'babysbreath') {
+    const pastel = B.theme === 'fairy';
+    for (let br = 0; br < 5; br++) {
+      const tip = comb(c, 1, u, (R() - .5) * r * 1.6, v, (R() - .5) * r * 1.6, n, r * (.2 + R() * .8));
+      stemLine(B, c, tip, [[150, 170, 140], [190, 205, 175]], t0, '.', 0, R);
+      for (let k = 0; k < 9; k++) {
+        const d = comb(tip, 1, [R() - .5, R() - .5, R() - .5], .12);
+        const col = pastel ? [[175, 215, 255], [255, 190, 222], [250, 250, 255], [215, 190, 255]][Math.floor(R() * 4)] : [252, 250, 244];
+        for (let j = 0; j < 4; j++) B.add(comb(d, 1, [R() - .5, R() - .5, R() - .5], .035), [0, 0, 1], j ? '.' : '*', col, t0 + .4 + R() * .3, 1);
+      }
+    }
+  } else if (kind === 'bunny' || kind === 'wheat') {
+    const tip = comb(c, 1, n, r * 1.6), col = kind === 'bunny' ? [[235, 228, 210], [255, 252, 244]] : [[196, 160, 90], [232, 206, 140]];
+    stemLine(B, c, tip, DRY, t0, '|', .02, R);
+    const len = kind === 'bunny' ? .1 : .2, wid = kind === 'bunny' ? .045 : .025;
+    for (let t = 0; t <= 1; t += .07) { const rad = Math.sin(Math.PI * t) * wid; for (let j = 0; j < 8; j++) { const a = j / 8 * 6.28, nn = comb(u, Math.cos(a), v, Math.sin(a)); B.add(comb(tip, 1, n, t * len, nn, rad), nn, kind === 'bunny' ? '*' : '^', mix(col[0], col[1], t), t0 + .4, 1); } }
+  } else if (kind === 'eucalyptus' || kind === 'leafy' || kind === 'grass') {
+    const L = r * (kind === 'grass' ? 3 : 2.2), bend = norm(comb(u, R() - .5, v, R() - .5)), col = kind === 'eucalyptus' ? SAGE : kind === 'grass' ? DRY : GREEN;
+    const at = t => comb(c, 1, n, t * L, bend, t * t * L * .3);
+    for (let t = 0; t <= 1.001; t += .08) B.seg(at(t), mix(col[0], col[1], t), t0 + t * .4, t, t < .95, kind === 'grass' ? .6 : 1);
+    if (kind === 'grass') return;
+    const leaves = kind === 'eucalyptus' ? 7 : 6;
+    for (let k = 0; k < leaves; k++) {
+      const t = .15 + k / leaves * .85, base = at(t), sd = k % 2 ? 1 : -1, ln = norm(comb(u, sd * .8, v, (R() - .5) * .6, n, .4));
+      const [lu, lv] = basis(ln);
+      if (kind === 'eucalyptus') { const rad = .045 + R() * .02, cc = comb(base, 1, lu, rad * sd); for (let a = -rad; a <= rad; a += ST * .8) for (let b = -rad; b <= rad; b += ST * .8) if (Math.hypot(a, b) <= rad) B.add(comb(cc, 1, lu, a, lv, b), ln, '%', mix(col[0], col[1], .4 + R() * .5), t0 + t * .5, t); }
+      else { const len = .16 + R() * .06, dir = norm(comb(lu, sd, n, .6)); for (let s = 0; s <= 1; s += ST / len) { const w = Math.sin(Math.PI * s) * .028; for (let q = -1; q <= 1; q += .5) B.add(comb(base, 1, dir, s * len, lv, q * w), ln, q ? '%' : '|', mix(col[0], col[1], s), t0 + t * .5, t); } }
+    }
+  } else if (kind === 'tulipleaf') {
+    const L = r * 3, dir = norm(comb(n, 1, u, .35));
+    for (let s = 0; s <= 1; s += ST / L) { const w = Math.sin(Math.PI * Math.min(1, s * 1.1)) * .05, curve = comb(c, 1, dir, s * L, u, s * s * L * .35); for (let q = -1; q <= 1; q += .34) B.add(comb(curve, 1, v, q * w), u, q > -.1 && q < .1 ? '|' : '%', mix(GREEN[0], GREEN[1], s), .4 + s * .4, s * .6); }
+  }
+}
+
+/* ---------- a whole bouquet ---------- */
+function build(week, angel) {
+  const R = rng(week * 7919 + 2027);
+  const pick = a => a[Math.floor(R() * a.length)];
+  const items = [];
+  let grp = 0;
+  const word = angel + '♥';
+  let ci = Math.floor(R() * word.length);
+  const fairy = week === 1;
+  const B = {
+    theme: fairy ? 'fairy' : '',
+    chr: () => word[ci++ % word.length],
+    sz: 0,
+    add: (p, nn, ch, c, t, w = 1) => items.push({ x: p[0], y: p[1], z: p[2], nx: nn[0], ny: nn[1], nz: nn[2], ch, c, col: `rgb(${c[0] | 0},${c[1] | 0},${c[2] | 0})`, t, g: grp, w, k: 0, sz: B.sz, cs: null }),
+    seg: (p, c, t, w, linked, lw = 1) => items.push({ x: p[0], y: p[1], z: p[2], nx: 0, ny: 0, nz: 1, ch: '', col: `rgb(${c[0] | 0},${c[1] | 0},${c[2] | 0})`, t, g: grp, w, k: 1, nxt: linked ? items.length + 1 : -1, lw })
+  };
+  const theme = fairy ? null : THEMES[pick(Object.keys(THEMES))];
+  const ribbon = fairy ? [132, 178, 150] : pick(theme.ribbons);
+  const tieTop = -.04, knotY = -.16, tieR = .1;
+  const centres = [];
+  const taken = [];
+  const place = (rhoMin, rhoMax, yMin, yMax, gap = .3) => {
+    let best = null, bestD = -1;
+    for (let k = 0; k < 14; k++) {
+      const ph = R() * 6.28, rho = rhoMin + R() * (rhoMax - rhoMin), c = [rho * Math.sin(ph), yMin + R() * (yMax - yMin), rho * Math.cos(ph)];
+      const d = taken.reduce((m, q) => Math.min(m, Math.hypot(q[0] - c[0], q[1] - c[1], q[2] - c[2])), 9);
+      if (d > bestD) { best = c; bestD = d; } if (d > gap) break;
+    }
+    taken.push(best); return best;
+  };
+  const outward = c => norm([c[0] * 1.7, .75, c[2] * 1.7]);
+  const plant = (kind, c, r, pal, t0, isBloom) => {
+    grp = centres.length + 1; centres.push(c);
+    const base = comb(c, 1, outward(c), -r * .15);
+    const hl = Math.hypot(c[0], c[2]) || 1, top = [c[0] / hl * tieR * .7, tieTop, c[2] / hl * tieR * .7];
+    stemLine(B, top, base, GREEN, .2, '|', .03, R);
+    const dir = kind === 'tulip' ? norm([c[0] * .7, 1, c[2] * .7]) : outward(c);
+    if (isBloom) bloom(kind, B, c, dir, r, pal, t0, R); else extra(kind, B, base, dir, r, pal, t0, R);
+  };
+  if (fairy) {
+    // week 1: plum and iridescent tulips in a cloud of pastel baby's breath
+    const tulips = 15;
+    for (let i = 0; i < tulips; i++) {
+      const h = Math.sqrt((i + .5) / tulips), ph = i * 2.39996;
+      const c = [(.04 + .62 * h) * Math.sin(ph), .98 - .45 * h * h + (R() - .5) * .08, (.04 + .62 * h) * Math.cos(ph)];
+      const pal = i % 3 === 0 ? C.iris : C.plum;
+      plant('tulip', c, .27 + R() * .06, pal, .9 + i * .08, true);
+    }
+    for (let i = 0; i < 16; i++) plant('babysbreath', place(.15, .85, .5, 1.1), .27, null, 1.6 + i * .03, false);
+    for (let i = 0; i < 6; i++) plant('tulipleaf', place(.1, .3, .12, .3), .24, null, .5, false);
+  } else {
+    const nf = 3 + Math.floor(R() * 2), nm = 6 + Math.floor(R() * 3), na = 4 + Math.floor(R() * 4), ng = 5 + Math.floor(R() * 4), nfl = 4 + Math.floor(R() * 4);
+    const cols = theme.cols.slice().sort(() => R() - .5);
+    let t = .9;
+    for (let i = 0; i < nf; i++) plant(pick(theme.focal), place(0, .32, .62, .85), .4 + R() * .1, C[cols[i % cols.length]], t += .12, true);
+    for (let i = 0; i < nm; i++) plant(pick(theme.mid), place(.3, .72, .55, 1.0), .27 + R() * .08, C[cols[(i + 2) % cols.length]], t += .1, true);
+    for (let i = 0; i < na; i++) { const k = pick(theme.accent); plant(k, place(.35, .88, .8, 1.15), .28, C[pick(cols)], t += .06, k === 'billy' || k === 'daisy'); }
+    for (let i = 0; i < ng; i++) plant(pick(theme.green), place(.25, .7, .3, .65), .27, null, .5, false);
+    for (let i = 0; i < nfl; i++) plant(pick(theme.filler), place(.25, .88, .55, 1.08), .26, C[pick(cols)], t + .3, false);
+  }
+  grp = 0;
+  // stems gathered into the hand-tied bundle, then splayed out below
+  centres.forEach((c, i) => {
+    const hl = Math.hypot(c[0], c[2]) || 1, ox = c[0] / hl * tieR * .7, oz = c[2] / hl * tieR * .7;
+    B.seg([ox, tieTop, oz], [40, 120, 58], .15, 0, true); B.seg([ox, knotY - .14, oz], [40, 120, 58], .15, 0, false);
+    const end = [ox - c[0] * .2, -.84 - R() * .06, oz - c[2] * .2];
+    stemLine(B, [ox, knotY - .14, oz], end, [[40, 120, 58], [70, 140, 70]], 0, '|', 0, R);
+  });
+  const tEnd = 2.6;
+  return { items, ribbon, knotY, tieR, tEnd, end: tEnd + 1 };
+}
+
+/* ---------- stars ---------- */
+const stars = Array.from({ length: 150 }, (_, i) => { const r = rng(i * 31 + 7); return { x: r(), y: r(), p: r() * 6.28, s: .6 + r() * 2, ch: r() < .12 ? '♥' : (r() < .5 ? '.' : (r() < .5 ? '*' : '+')) }; });
+
+/* ---------- weeks: week 1 starts Thursday Dec 3, 2026, for one year ---------- */
+const START = new Date(2026, 11, 3), WEEKS = 52;
+const weekStart = w => new Date(2026, 11, 3 + (w - 1) * 7);
+const angelFor = w => { const m = weekStart(w).getMonth() + 1; return String(m).repeat(m < 10 ? 3 : 2); };
+const fmt = d => d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+for (let w = 1; w <= WEEKS; w++) {
+  const s = weekStart(w), e = new Date(s.getFullYear(), s.getMonth(), s.getDate() + 6);
+  const o = document.createElement('option'); o.value = w; o.textContent = `Week ${w} · ${fmt(s)}–${fmt(e)}`; sel.appendChild(o);
+}
+const today = new Date(), t0d = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+const thisWeek = Math.min(WEEKS, Math.max(1, Math.floor(Math.round((t0d - START) / 864e5) / 7) + 1));
+const fromHash = () => { const m = /^#week-(\d+)$/.exec(location.hash); return m ? Math.min(WEEKS, Math.max(1, +m[1])) : thisWeek; };
+
+let model = null, born = 0, typer = null, wait = null;
+function show(w) {
+  sel.value = w;
+  const angel = angelFor(w);
+  model = build(w, angel);
+  born = performance.now();
+  angelEl.innerHTML = '';
+  angelEl.append(`${weekStart(w).toLocaleDateString(undefined, { month: 'long' })}'s angel number: `);
+  const b = document.createElement('b'); b.textContent = angel; angelEl.append(b);
+  try { if (location.hash !== '#week-' + w) history.replaceState(null, '', '#week-' + w); } catch (e) {}
+  const msg = w === 1 ? 'a little bibble themed bouquet to start us off' : '';
+  clearInterval(typer); clearTimeout(wait); note.textContent = '';
+  let i = 0;
+  if (!msg) return;
+  wait = setTimeout(() => {
+    typer = setInterval(() => {
+      i++; note.textContent = msg.slice(0, i);
+      const c = document.createElement('span'); c.className = 'c'; note.appendChild(c);
+      if (i >= msg.length) clearInterval(typer);
+    }, 55);
+  }, 2000);
+}
+sel.addEventListener('change', () => show(+sel.value));
+document.getElementById('prev').addEventListener('click', () => show(((+sel.value + WEEKS - 2) % WEEKS) + 1));
+document.getElementById('next').addEventListener('click', () => show((+sel.value % WEEKS) + 1));
+window.addEventListener('hashchange', () => { const w = fromHash(); if (w !== +sel.value) show(w); });
+
+/* ---------- spin + drag ---------- */
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const BASE = reduce ? .15 : .45;
+let ang = 0, vel = BASE, drag = null, last = performance.now();
+stage.addEventListener('pointerdown', e => { drag = { x: e.clientX, t: performance.now() }; stage.setPointerCapture(e.pointerId); });
+stage.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const now = performance.now(), dx = e.clientX - drag.x;
+  ang += dx * .01; vel = dx * .01 / Math.max(.008, (now - drag.t) / 1000);
+  drag = { x: e.clientX, t: now };
+});
+const endDrag = () => { drag = null; };
+stage.addEventListener('pointerup', endDrag); stage.addEventListener('pointercancel', endDrag);
+
+/* ---------- draw ---------- */
+const TILT = .2, ct = Math.cos(TILT), stl = Math.sin(TILT), CAM = 4.4;
+const LIGHT = norm([-.45, .6, .7]);
+let zs = new Float32Array(0), sx = new Float32Array(0), sy = new Float32Array(0), sh = new Float32Array(0), order = [];
+let S = 1, cx = 0, cy = 0, ca = 1, sa = 0;
+const proj = (x, y, z) => { const x1 = x * ca + z * sa, z1 = -x * sa + z * ca, y2 = y * ct - z1 * stl, z2 = y * stl + z1 * ct, p = CAM / (CAM - z2); return [cx + x1 * p * S, cy - y2 * p * S, z2, p]; };
+
+// satin ribbon: a band round the bundle, a bow, two tails, and the words on the back
+function drawRibbon(front, el) {
+  const m = model, col = m.ribbon, rb = m.tieR + .03, hb = .09, y = m.knotY, N = 64;
+  if (el < m.tEnd) return;
+  ctx.globalAlpha = Math.min(1, (el - m.tEnd) * 2);
+  const shadeCol = f => `rgb(${col[0] * f | 0},${col[1] * f | 0},${col[2] * f | 0})`;
+  const text = 'For Chey ♥', span = 2.5, mid = Math.PI;
+  // band
+  for (let j = 0; j < N; j++) {
+    const a0 = j / N * 6.28, a1 = (j + 1) / N * 6.28, am = (a0 + a1) / 2;
+    const facing = Math.sin(am) * sa + Math.cos(am) * ca; // normal towards camera
+    if ((facing > 0) !== front) continue;
+    const p = [[a0, y + hb / 2], [a1, y + hb / 2], [a1, y - hb / 2], [a0, y - hb / 2]].map(([a, yy]) => proj(rb * Math.sin(a), yy, rb * Math.cos(a)));
+    const lit = .45 + .55 * Math.max(0, facing) + .25 * Math.max(0, Math.sin(am + ang + .9)) ** 6;
+    const g = ctx.createLinearGradient(p[0][0], p[0][1], p[3][0], p[3][1]);
+    g.addColorStop(0, shadeCol(lit * .8)); g.addColorStop(.45, shadeCol(Math.min(1.35, lit * 1.2))); g.addColorStop(1, shadeCol(lit * .7));
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.moveTo(p[0][0], p[0][1]); for (let k = 1; k < 4; k++) ctx.lineTo(p[k][0], p[k][1]); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = g; ctx.lineWidth = 1; ctx.stroke();
+  }
+  // words printed on the ribbon
+  if (front) for (let i = 0; i < text.length; i++) {
+    const a = mid - span / 2 + (i + .5) / text.length * span, facing = Math.sin(a) * sa + Math.cos(a) * ca;
+    if (facing < .15) continue;
+    const p = proj(rb * 1.02 * Math.sin(a), y, rb * 1.02 * Math.cos(a)), fs = hb * S * p[3] * .82;
+    ctx.save(); ctx.translate(p[0], p[1]); ctx.scale(facing, 1);
+    ctx.font = `700 ${fs}px "Dancing Script", cursive`; ctx.fillStyle = 'rgba(255,255,255,.95)';
+    ctx.fillText(text[i], 0, fs * .05); ctx.restore();
+  }
+  // bow at angle 0: flat satin strips that twist as they fold
+  const bf = ca;
+  if ((bf > 0) !== front) return;
+  const z0 = rb + .012, bw = hb * .95;
+  const strip = (fn, n2, wfn) => {
+    const P = []; for (let i = 0; i <= n2; i++) { const t = i / n2, q = fn(t); P.push([...proj(q[0], q[1], q[2]), t]); }
+    for (let i = 0; i < n2; i++) {
+      const A = P[i], Bq = P[i + 1], Pz = P[Math.max(0, i - 1)], Nx = P[Math.min(n2, i + 2)];
+      const perp = (p0, p1) => { const dx = p1[0] - p0[0], dy = p1[1] - p0[1], l = Math.hypot(dx, dy) || 1; return [-dy / l, dx / l]; };
+      const pa = perp(Pz, Bq), pb = perp(A, Nx);
+      const ta = wfn(A[4]), tb = wfn(Bq[4]), wa = bw * S * A[3] * ta[0] / 2, wb = bw * S * Bq[3] * tb[0] / 2;
+      const lit = (.5 + .5 * Math.abs(bf)) * ta[1];
+      ctx.fillStyle = shadeCol(Math.min(1.4, lit));
+      ctx.beginPath();
+      ctx.moveTo(A[0] + pa[0] * wa, A[1] + pa[1] * wa); ctx.lineTo(Bq[0] + pb[0] * wb, Bq[1] + pb[1] * wb);
+      ctx.lineTo(Bq[0] - pb[0] * wb, Bq[1] - pb[1] * wb); ctx.lineTo(A[0] - pa[0] * wa, A[1] - pa[1] * wa); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = .8; ctx.stroke();
+    }
+  };
+  const twist = (k, ph) => t => { const c2 = Math.abs(Math.cos(t * Math.PI * k + ph)); return [.35 + .65 * c2, .7 + .55 * c2 + .25 * Math.max(0, Math.sin(t * 9 + ph)) ** 8]; };
+  for (const s of [-1, 1]) {
+    strip(t => [s * (.012 + .085 * t) + .014 * Math.sin(t * 6 + s), y - .015 - .29 * t, z0 + .018 + .025 * Math.sin(t * 4)], 18, twist(1.3, s));
+  }
+  for (const s of [-1, 1]) {
+    strip(t => { const a = t * 6.28; return [s * (.08 - .08 * Math.cos(a)), y + .012 + .052 * Math.sin(a) * (1 - .35 * Math.cos(a)), z0 + .02 + .04 * (1 - Math.cos(a)) / 2]; }, 34, twist(1, .4 * s));
+  }
+  const k = proj(0, y + .005, z0 + .035), kw = bw * S * k[3];
+  const g2 = ctx.createRadialGradient(k[0] - kw * .15, k[1] - kw * .15, 1, k[0], k[1], kw * .6);
+  g2.addColorStop(0, shadeCol(1.3)); g2.addColorStop(1, shadeCol(.7));
+  ctx.fillStyle = g2; ctx.beginPath(); ctx.ellipse(k[0], k[1], kw * .42, kw * .52, 0, 0, 6.28); ctx.fill();
+}
+
+function frame(now) {
+  const dt = Math.min(.05, (now - last) / 1000); last = now;
+  if (!drag) { vel += (BASE - vel) * Math.min(1, dt * 1.5); ang += vel * dt; }
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const T = reduce ? 0 : now / 1000;
+
+  ctx.font = '500 12px "IBM Plex Mono", monospace';
+  for (const s of stars) {
+    ctx.globalAlpha = (.25 + .75 * (.5 + .5 * Math.sin(T * s.s + s.p))) * .7;
+    ctx.fillStyle = s.ch === '♥' ? '#ff7fb5' : '#fff';
+    ctx.fillText(s.ch, s.x * W, s.y * H);
+  }
+  if (!model) { requestAnimationFrame(frame); return; }
+
+  const items = model.items, n = items.length;
+  if (zs.length !== n) { zs = new Float32Array(n); sx = new Float32Array(n); sy = new Float32Array(n); sh = new Float32Array(n); order = Array.from({ length: n }, (_, i) => i); }
+  S = Math.min(W / 2.6, H / 2.8); cx = W / 2; cy = H * .5 + .4 * S;
+  ca = Math.cos(ang); sa = Math.sin(ang);
+  const el = (now - born) / 1000 * 1.4;
+  for (let i = 0; i < n; i++) {
+    const it = items[i];
+    let X = it.x, Y = it.y, Z = it.z;
+    if (it.w && it.g) { const ph = T * 1.1 + it.g * 1.7, w = it.w * Math.max(0, Y + .3); X += Math.sin(ph) * .018 * w; Y += Math.cos(ph * 1.3) * .01 * w; Z += Math.cos(ph) * .018 * w; }
+    const x1 = X * ca + Z * sa, z1 = -X * sa + Z * ca;
+    const y2 = Y * ct - z1 * stl, z2 = Y * stl + z1 * ct, p = CAM / (CAM - z2);
+    sx[i] = cx + x1 * p * S; sy[i] = cy - y2 * p * S; zs[i] = z2;
+    // light the petal by its surface normal
+    const nx1 = it.nx * ca + it.nz * sa, nz1 = -it.nx * sa + it.nz * ca, ny2 = it.ny * ct - nz1 * stl, nz2 = it.ny * stl + nz1 * ct;
+    const dl = Math.abs(nx1 * LIGHT[0] + ny2 * LIGHT[1] + nz2 * LIGHT[2]);
+    const depth = .72 + .28 * Math.max(0, Math.min(1, (z2 + 1) / 2));
+    sh[i] = (.5 + .5 * dl) * depth;
+  }
+  order.sort((a, b) => zs[a] - zs[b]);
+
+  const fs = Math.max(7, S * .046);
+  const font = `700 ${fs}px "IBM Plex Mono", monospace`;
+  drawRibbon(false, el);
+  ctx.font = font; ctx.lineCap = 'round';
+  let ribbonDone = false;
+  for (const i of order) {
+    if (!ribbonDone && zs[i] > .16) { ribbonDone = true; drawRibbon(true, el); ctx.font = font; ctx.globalAlpha = 1; }
+    const it = items[i];
+    if (it.t > el) continue;
+    if (it.k === 1) {
+      if (it.nxt < 0 || items[it.nxt].t > el) continue;
+      ctx.globalAlpha = Math.min(1, (el - it.t) * 3) * (.55 + .45 * Math.max(0, Math.min(1, (zs[i] + 1) / 2)));
+      ctx.strokeStyle = it.col; ctx.lineWidth = Math.max(1, S * .007 * it.lw);
+      ctx.beginPath(); ctx.moveTo(sx[i], sy[i]); ctx.lineTo(sx[it.nxt], sy[it.nxt]); ctx.stroke();
+      continue;
+    }
+    const rev = Math.min(1, (el - it.t) * 3);
+    if (it.sz) {
+      // solid petal cell: lit backing, with the number printed lighter on top
+      const lv = Math.min(12, Math.round(sh[i] * 10));
+      const cs = it.cs || (it.cs = []);
+      if (!cs[lv]) { const f = lv / 10 * 1.08, c = it.c; cs[lv] = [`rgb(${Math.min(255, c[0] * f) | 0},${Math.min(255, c[1] * f) | 0},${Math.min(255, c[2] * f) | 0})`, `rgb(${Math.min(255, c[0] * f * 1.15 + 18) | 0},${Math.min(255, c[1] * f * 1.15 + 18) | 0},${Math.min(255, c[2] * f * 1.15 + 18) | 0})`]; }
+      const bs = it.sz * S * 1.02 * CAM / (CAM - zs[i]);
+      ctx.globalAlpha = rev;
+      ctx.fillStyle = cs[lv][0]; ctx.fillRect(sx[i] - bs / 2, sy[i] - bs / 2, bs, bs);
+      ctx.fillStyle = cs[lv][1]; ctx.fillText(it.ch, sx[i], sy[i]);
+      continue;
+    }
+    ctx.globalAlpha = rev * Math.min(1, sh[i] * 1.1);
+    ctx.fillStyle = it.col;
+    ctx.fillText(it.ch, sx[i], sy[i]);
+  }
+  if (!ribbonDone) drawRibbon(true, el);
+  ctx.globalAlpha = 1;
+  requestAnimationFrame(frame);
+}
+show(fromHash());
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>

@@ -307,9 +307,11 @@ function build(week, angel) {
   // stems gathered into the hand-tied bundle, then splayed out below
   centres.forEach((c, i) => {
     const hl = Math.hypot(c[0], c[2]) || 1, ox = c[0] / hl * tieR * .7, oz = c[2] / hl * tieR * .7;
-    B.seg([ox, tieTop, oz], [40, 120, 58], .15, 0, true); B.seg([ox, knotY - .14, oz], [40, 120, 58], .15, 0, false);
-    const end = [ox - c[0] * .2, -.84 - R() * .06, oz - c[2] * .2];
-    stemLine(B, [ox, knotY - .14, oz], end, [[40, 120, 58], [70, 140, 70]], 0, '|', 0, R);
+    // pinch tightest right under the ribbon, then fan back out below it
+    const dx = c[0] / hl, dz = c[2] / hl, kr = .045 + R() * .015, knot = [dx * kr, knotY, dz * kr];
+    B.seg([ox, tieTop, oz], [40, 120, 58], .15, 0, true); B.seg(knot, [40, 120, 58], .15, 0, false);
+    const spread = .1 + R() * .08, end = [dx * spread, -.84 - R() * .06, dz * spread];
+    stemLine(B, knot, end, [[40, 120, 58], [70, 140, 70]], 0, '|', 0, R);
   });
   const tEnd = 2.6;
   return { items, ribbon, knotY, tieR, tEnd, end: tEnd + 1 };
@@ -381,15 +383,15 @@ const proj = (x, y, z) => { const x1 = x * ca + z * sa, z1 = -x * sa + z * ca, y
 
 // satin ribbon: a band round the bundle, a bow, two tails, and the words on the back
 function drawRibbon(front, el) {
-  const m = model, col = m.ribbon, rb = m.tieR + .03, hb = .09, y = m.knotY, N = 64;
+  const m = model, col = m.ribbon, rb = .09, hb = .09, y = m.knotY, N = 64;
   if (el < m.tEnd) return;
   ctx.globalAlpha = Math.min(1, (el - m.tEnd) * 2);
   const shadeCol = f => `rgb(${col[0] * f | 0},${col[1] * f | 0},${col[2] * f | 0})`;
-  const text = 'For Chey ♥', span = 2.5, mid = Math.PI;
+  const text = 'For Chey ♥', span = 3.9, mid = Math.PI;
   // band
   for (let j = 0; j < N; j++) {
     const a0 = j / N * 6.28, a1 = (j + 1) / N * 6.28, am = (a0 + a1) / 2;
-    const facing = Math.sin(am) * sa + Math.cos(am) * ca; // normal towards camera
+    const facing = -Math.sin(am) * sa + Math.cos(am) * ca; // normal towards camera
     if ((facing > 0) !== front) continue;
     const p = [[a0, y + hb / 2], [a1, y + hb / 2], [a1, y - hb / 2], [a0, y - hb / 2]].map(([a, yy]) => proj(rb * Math.sin(a), yy, rb * Math.cos(a)));
     const lit = .45 + .55 * Math.max(0, facing) + .25 * Math.max(0, Math.sin(am + ang + .9)) ** 6;
@@ -401,9 +403,9 @@ function drawRibbon(front, el) {
   }
   // words printed on the ribbon
   if (front) for (let i = 0; i < text.length; i++) {
-    const a = mid - span / 2 + (i + .5) / text.length * span, facing = Math.sin(a) * sa + Math.cos(a) * ca;
-    if (facing < .15) continue;
-    const p = proj(rb * 1.02 * Math.sin(a), y, rb * 1.02 * Math.cos(a)), fs = hb * S * p[3] * .82;
+    const a = mid - span / 2 + (i + .5) / text.length * span, facing = -Math.sin(a) * sa + Math.cos(a) * ca;
+    if (facing < .42) continue;
+    const p = proj(rb * 1.02 * Math.sin(a), y, rb * 1.02 * Math.cos(a)), fs = hb * S * p[3] * .78;
     ctx.save(); ctx.translate(p[0], p[1]); ctx.scale(facing, 1);
     ctx.font = `700 ${fs}px "Dancing Script", cursive`; ctx.fillStyle = 'rgba(255,255,255,.95)';
     ctx.fillText(text[i], 0, fs * .05); ctx.restore();
@@ -482,7 +484,6 @@ function frame(now) {
   ctx.font = font; ctx.lineCap = 'round';
   let ribbonDone = false;
   for (const i of order) {
-    if (!ribbonDone && zs[i] > .16) { ribbonDone = true; drawRibbon(true, el); ctx.font = font; ctx.globalAlpha = 1; }
     const it = items[i];
     if (it.t > el) continue;
     if (it.k === 1) {
